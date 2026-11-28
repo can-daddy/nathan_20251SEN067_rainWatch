@@ -150,11 +150,17 @@ Forecasting and early-warning projects already exist. But the public sources I f
 
 ```
 /
-├── README.md
 ├── docs/
-│   ├── research/research_log.md
-│   ├── proposal/RainWatch_Proposal.docx
-│   └── presentation/RainWatch_Phase0.pptx
+│   ├── business_process/
+│   │   ├── business_process_diagram.pdf
+│   │   └── business_process_explanation.pdf
+│   ├── presentation/
+│   │   └── RainWatch Rwanda – Phase 0 Presentation.pptx
+│   │   └── RubavuResultFetch.py
+│   ├── proposal/
+│   │   └── RainWatch_Proposal.docx
+│   └── research/
+│       └── research_log.md
 ├── data/
 ├── innovation/        (added in later phases)
 └── sql/               (added in later phases)
