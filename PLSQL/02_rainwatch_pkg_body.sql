@@ -1,4 +1,10 @@
-
+-- ============================================================================
+-- Purpose: Package body for pkg_rainwatch implementing rainfall risk analytics,
+--          bulk staging validation with duplicate & null rejection (F2, F9),
+--          data_source provenance tagging (F3), threshold update validation
+--          (F5), explicit transaction commits (F6), and jurisdiction-enforced
+--          alert workflow transitions.
+-- ============================================================================
 
 CREATE OR REPLACE PACKAGE BODY pkg_rainwatch AS
 
@@ -96,7 +102,10 @@ CREATE OR REPLACE PACKAGE BODY pkg_rainwatch AS
         v_rain     NUMBER;
         v_hours    NUMBER;
     BEGIN
-        IF p_district_name IS NULL OR p_date_str IS NULL OR p_precip_str IS NULL THEN
+        -- Reject missing district, date, or precipitation values (Fix F2)
+        IF TRIM(p_district_name) IS NULL
+           OR TRIM(p_date_str) IS NULL
+           OR TRIM(p_precip_str) IS NULL THEN
             RETURN 'MISSING_REQUIRED_FIELD';
         END IF;
 
@@ -143,10 +152,11 @@ CREATE OR REPLACE PACKAGE BODY pkg_rainwatch AS
         RETURN v_open_cnt;
     END fn_district_open_alerts;
 
-    -- Procedure 1: Bulk validate STG_RAIN rows and upsert into RAIN_READING
+    -- Procedure 1: Bulk validate STG_RAIN rows, reject duplicates/nulls, and insert RAIN_READING
     PROCEDURE sp_process_staging_bulk (
         p_loaded_count   OUT NUMBER,
-        p_rejected_count OUT NUMBER
+        p_rejected_count OUT NUMBER,
+        p_data_source    IN  VARCHAR2 DEFAULT 'OPEN_METEO_ERA5'
     ) IS
         CURSOR c_stg IS
             SELECT s.stg_id,
@@ -171,6 +181,9 @@ CREATE OR REPLACE PACKAGE BODY pkg_rainwatch AS
         v_hours    t_num_tab;
         v_idx      PLS_INTEGER := 0;
         v_status   VARCHAR2(50);
+        v_dup_cnt  NUMBER;
+        v_parsed_dt DATE;
+        v_src_tag  VARCHAR2(40) := NVL(TRIM(p_data_source), 'OPEN_METEO_ERA5');
     BEGIN
         p_loaded_count   := 0;
         p_rejected_count := 0;
@@ -197,17 +210,34 @@ CREATE OR REPLACE PACKAGE BODY pkg_rainwatch AS
                 );
 
                 IF v_status = 'VALID' THEN
-                    v_idx := v_idx + 1;
-                    v_dist_ids(v_idx) := v_batch(i).district_id;
-                    v_dates(v_idx)    := TO_DATE(TRIM(v_batch(i).raw_reading_date), 'YYYY-MM-DD');
-                    v_precips(v_idx)  := TO_NUMBER(TRIM(v_batch(i).raw_precipitation_mm));
-                    v_rains(v_idx)    := TO_NUMBER(TRIM(NVL(v_batch(i).raw_rain_mm, v_batch(i).raw_precipitation_mm)));
-                    v_hours(v_idx)    := TO_NUMBER(TRIM(NVL(v_batch(i).raw_precip_hours, '0')));
+                    v_parsed_dt := TO_DATE(TRIM(v_batch(i).raw_reading_date), 'YYYY-MM-DD');
+
+                    -- Reject rows that already exist in RAIN_READING (Fix F9)
+                    SELECT COUNT(*) INTO v_dup_cnt
+                    FROM rain_reading
+                    WHERE district_id = v_batch(i).district_id
+                      AND reading_date = v_parsed_dt;
+
+                    IF v_dup_cnt > 0 THEN
+                        p_rejected_count := p_rejected_count + 1;
+                        log_audit_entry(
+                            'STG_RAIN', v_batch(i).stg_id, 'STAGING_REJECTED',
+                            v_batch(i).raw_district_name || ':' || v_batch(i).raw_reading_date,
+                            'DUPLICATE_READING', NULL
+                        );
+                    ELSE
+                        v_idx := v_idx + 1;
+                        v_dist_ids(v_idx) := v_batch(i).district_id;
+                        v_dates(v_idx)    := v_parsed_dt;
+                        v_precips(v_idx)  := TO_NUMBER(TRIM(v_batch(i).raw_precipitation_mm));
+                        v_rains(v_idx)    := TO_NUMBER(TRIM(NVL(v_batch(i).raw_rain_mm, v_batch(i).raw_precipitation_mm)));
+                        v_hours(v_idx)    := TO_NUMBER(TRIM(NVL(v_batch(i).raw_precip_hours, '0')));
+                    END IF;
                 ELSE
                     p_rejected_count := p_rejected_count + 1;
                     log_audit_entry(
                         'STG_RAIN', v_batch(i).stg_id, 'STAGING_REJECTED',
-                        v_batch(i).raw_district_name || ':' || v_batch(i).raw_precipitation_mm,
+                        NVL(v_batch(i).raw_district_name, 'NULL') || ':' || NVL(v_batch(i).raw_precipitation_mm, 'NULL'),
                         v_status, NULL
                     );
                 END IF;
@@ -215,28 +245,27 @@ CREATE OR REPLACE PACKAGE BODY pkg_rainwatch AS
 
             IF v_idx > 0 THEN
                 FORALL j IN 1 .. v_idx SAVE EXCEPTIONS
-                    MERGE INTO rain_reading r
-                    USING (SELECT v_dist_ids(j) AS dist_id, v_dates(j) AS r_date FROM DUAL) src
-                    ON (r.district_id = src.dist_id AND r.reading_date = src.r_date)
-                    WHEN MATCHED THEN
-                        UPDATE SET r.precipitation_mm = v_precips(j),
-                                   r.rain_mm = v_rains(j),
-                                   r.precipitation_hours = v_hours(j)
-                    WHEN NOT MATCHED THEN
-                        INSERT (district_id, reading_date, precipitation_mm, rain_mm, precipitation_hours)
-                        VALUES (v_dist_ids(j), v_dates(j), v_precips(j), v_rains(j), v_hours(j));
+                    INSERT INTO rain_reading (
+                        district_id, reading_date, precipitation_mm, rain_mm, precipitation_hours, data_source
+                    ) VALUES (
+                        v_dist_ids(j), v_dates(j), v_precips(j), v_rains(j), v_hours(j), v_src_tag
+                    );
 
                 p_loaded_count := p_loaded_count + v_idx;
             END IF;
         END LOOP;
         CLOSE c_stg;
 
+        -- Always clear processed staging rows at the end (Fix F9)
         DELETE FROM stg_rain;
         COMMIT;
     EXCEPTION
         WHEN OTHERS THEN
             IF c_stg%ISOPEN THEN CLOSE c_stg; END IF;
             ROLLBACK;
+            -- Ensure failed staging batch is cleared so retries start clean
+            DELETE FROM stg_rain;
+            COMMIT;
             RAISE;
     END sp_process_staging_bulk;
 
@@ -342,7 +371,6 @@ CREATE OR REPLACE PACKAGE BODY pkg_rainwatch AS
         v_off_name        VARCHAR2(100);
         v_action_cnt      NUMBER;
     BEGIN
-        -- Fetch alert status and target district
         SELECT a.status, r.district_id, d.district_name
         INTO v_curr_status, v_alert_dist_id, v_alert_dist_name
         FROM alert a
@@ -351,13 +379,11 @@ CREATE OR REPLACE PACKAGE BODY pkg_rainwatch AS
         WHERE a.alert_id = p_alert_id
         FOR UPDATE OF a.status;
 
-        -- Fetch acting officer's assigned district and role
         SELECT district_id, role_name, full_name
         INTO v_off_dist_id, v_off_role, v_off_name
         FROM officer
         WHERE officer_id = p_officer_id;
 
-        -- Enforce District Jurisdiction: officers can only act on their assigned district
         IF v_off_role <> 'System Manager / Auditor' AND NVL(v_off_dist_id, -1) <> v_alert_dist_id THEN
             sp_log_audit_autonomous(
                 'ALERT', p_alert_id, 'DENIED_CROSS_DISTRICT',
@@ -423,18 +449,103 @@ CREATE OR REPLACE PACKAGE BODY pkg_rainwatch AS
         COMMIT;
     END sp_advance_alert_workflow;
 
-    -- Procedure 5: End-to-End Nightly Screening Orchestrator
+    -- Procedure 5: Validate and update a threshold rule inside PL/SQL (Fix F5)
+    PROCEDURE sp_update_threshold_rule (
+        p_rule_id    IN  NUMBER,
+        p_min_1d_mm  IN  NUMBER,
+        p_min_3d_mm  IN  NUMBER,
+        p_officer_id IN  NUMBER,
+        p_status_msg OUT VARCHAR2
+    ) IS
+        v_dist_id    NUMBER;
+        v_dist_name  VARCHAR2(50);
+        v_risk_code  VARCHAR2(20);
+        v_other_1d   NUMBER;
+        v_other_3d   NUMBER;
+        v_off_role   VARCHAR2(40);
+        v_off_name   VARCHAR2(100);
+    BEGIN
+        -- Verify caller is a System Manager / Auditor
+        SELECT role_name, full_name
+        INTO v_off_role, v_off_name
+        FROM officer
+        WHERE officer_id = p_officer_id;
+
+        IF v_off_role <> 'System Manager / Auditor' THEN
+            RAISE_APPLICATION_ERROR(-20024, 'Role Denied: Only a System Manager / Auditor can update thresholds.');
+        END IF;
+
+        -- Validate positive numbers and 3D >= 1D rule
+        IF p_min_1d_mm <= 0 OR p_min_3d_mm <= 0 THEN
+            RAISE_APPLICATION_ERROR(-20022, 'Threshold values must be positive numbers.');
+        END IF;
+        IF p_min_3d_mm < p_min_1d_mm THEN
+            RAISE_APPLICATION_ERROR(-20022, '3-day threshold (' || p_min_3d_mm || ' mm) must be >= 1-day threshold (' || p_min_1d_mm || ' mm).');
+        END IF;
+
+        -- Fetch target rule's district and risk tier
+        SELECT tr.district_id, d.district_name, rl.risk_code
+        INTO v_dist_id, v_dist_name, v_risk_code
+        FROM threshold_rule tr
+        JOIN district d ON tr.district_id = d.district_id
+        JOIN risk_level rl ON tr.risk_level_id = rl.risk_level_id
+        WHERE tr.rule_id = p_rule_id;
+
+        -- Ensure HIGH thresholds remain strictly above MEDIUM thresholds for the district
+        IF v_risk_code = 'MEDIUM' THEN
+            SELECT tr.min_1d_rain_mm, tr.min_3d_rain_mm
+            INTO v_other_1d, v_other_3d
+            FROM threshold_rule tr
+            JOIN risk_level rl ON tr.risk_level_id = rl.risk_level_id
+            WHERE tr.district_id = v_dist_id AND rl.risk_code = 'HIGH';
+
+            IF p_min_1d_mm >= v_other_1d OR p_min_3d_mm >= v_other_3d THEN
+                RAISE_APPLICATION_ERROR(
+                    -20023,
+                    'MEDIUM limits must remain below HIGH limits (' || v_other_1d || ' mm / ' || v_other_3d || ' mm) for ' || v_dist_name || '.'
+                );
+            END IF;
+        ELSIF v_risk_code = 'HIGH' THEN
+            SELECT tr.min_1d_rain_mm, tr.min_3d_rain_mm
+            INTO v_other_1d, v_other_3d
+            FROM threshold_rule tr
+            JOIN risk_level rl ON tr.risk_level_id = rl.risk_level_id
+            WHERE tr.district_id = v_dist_id AND rl.risk_code = 'MEDIUM';
+
+            IF p_min_1d_mm <= v_other_1d OR p_min_3d_mm <= v_other_3d THEN
+                RAISE_APPLICATION_ERROR(
+                    -20023,
+                    'HIGH limits must remain above MEDIUM limits (' || v_other_1d || ' mm / ' || v_other_3d || ' mm) for ' || v_dist_name || '.'
+                );
+            END IF;
+        END IF;
+
+        -- Perform update (automatically fires trg_threshold_guard for weekend/holiday & audit checks)
+        UPDATE threshold_rule
+        SET min_1d_rain_mm = p_min_1d_mm,
+            min_3d_rain_mm = p_min_3d_mm,
+            updated_by     = p_officer_id,
+            updated_at     = SYSTIMESTAMP
+        WHERE rule_id = p_rule_id;
+
+        p_status_msg := 'Rule #' || p_rule_id || ' (' || v_dist_name || ' - ' || v_risk_code || ') updated by ' || v_off_name || '.';
+        COMMIT;
+    END sp_update_threshold_rule;
+
+    -- Procedure 6: End-to-End Nightly Screening Orchestrator
     PROCEDURE sp_run_nightly_pipeline (
         p_run_date       IN  DATE DEFAULT TRUNC(SYSDATE) - 1,
-        p_summary_report OUT VARCHAR2
+        p_summary_report OUT VARCHAR2,
+        p_data_source    IN  VARCHAR2 DEFAULT 'OPEN_METEO_ERA5'
     ) IS
         v_loaded   NUMBER := 0;
         v_rejected NUMBER := 0;
         v_alerts   NUMBER := 0;
     BEGIN
-        sp_process_staging_bulk(v_loaded, v_rejected);
+        sp_process_staging_bulk(v_loaded, v_rejected, p_data_source);
         sp_screen_daily_risk(p_run_date, v_alerts);
         p_summary_report := 'Date=' || TO_CHAR(p_run_date, 'YYYY-MM-DD') ||
+                            ' | Source=' || p_data_source ||
                             ' | Loaded=' || v_loaded ||
                             ' | Rejected=' || v_rejected ||
                             ' | AlertsCreated=' || v_alerts;
