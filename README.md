@@ -125,7 +125,9 @@ Forecasting and early-warning projects already exist. But the public sources I f
 - The system supports officers; it is not an official flood forecast.
 - Future work: correct the bias with local gauge data, or add blended products such as CHIRPS or ENACTS-Rwanda (Siebert et al., 2019), if access is available.
 
-## 11. Phase I – Business Process Modeling
+## 11. Phase Oultine
+
+### Phase I – Business Process Modeling
 
 * **Selected Business Process:** Daily Rainfall Risk Screening and Alert Response Process — an automated nightly workflow that ingests daily district precipitation data from Open-Meteo, validates readings, calculates 1-day and 3-day rainfall totals against historical percentile thresholds, generates risk alerts (`LOW`, `MEDIUM`, `HIGH`), and enforces officer acknowledgment, field action recording, and audit verification before closing an alert.
 * **Modeling Tool Used:** draw.io (`diagrams.net`)
@@ -133,13 +135,21 @@ Forecasting and early-warning projects already exist. But the public sources I f
 * **Supporting Process Explanation:** [Business Process Explanation (PDF)](docs/business_process/business_process_explanation.pdf)
 * **Exported Diagram PDF:** [Business Process Diagram (PDF)](docs/business_process/business_process_diagram.pdf)
 
+### Phase II – Data Sourcing, Normalization and Logical Design
+
+* **Raw Dataset:** 10 years (`2015-01-01` to `2024-12-31`) of daily rainfall data from the Open-Meteo Historical Weather API (`CC BY 4.0`) covering 12 Rwandan districts (*Rubavu, Nyabihu, Ngororero, Karongi, Rutsiro, Nyamasheke, Musanze, Gakenke, Burera, Nyarugenge, Gasabo, Kicukiro*), with **43,836 daily records** saved untouched in [`data/raw/open_meteo_rwanda_raw.json`](data/raw/open_meteo_rwanda_raw.json).
+* **Dataset Card & Quality Counts:** [`data/dataset_card.md`](data/dataset_card.md)
+* **Normalization (`UNF → 1NF → 2NF → 3NF`) & Field Mapping:** [`docs/design/normalization.md`](docs/design/normalization.md)
+* **Logical ERD (3NF Crow's-Foot):** [`docs/design/erd.png`](docs/design/erd.png)
+* **Logical Data Dictionary:** [`docs/design/data_dictionary.md`](docs/design/data_dictionary.md)
+
 ## 12. Project phases
 
 | Phase | Focus | Status |
 |---|---|---|
 | 0 | Research, data source, proposal | Completed |
 | I | Business process modeling (BPMN/UML) | Completed |
-| II | Data sourcing and normalization (3NF, ERD, dictionary) | Planned |
+| II | Data sourcing and normalization (3NF, ERD, dictionary) | Completed |
 | III | Pluggable database (PDB) creation | Planned |
 | IV | Tables and data loading | Planned |
 | V | PL/SQL development | Planned |
@@ -150,18 +160,26 @@ Forecasting and early-warning projects already exist. But the public sources I f
 
 ```
 /
+├── README.md
+├── data/
+│   ├── raw/
+│   │   └── open_meteo_rwanda_raw.json
+│   └── dataset_card.md
 ├── docs/
 │   ├── business_process/
 │   │   ├── business_process_diagram.pdf
 │   │   └── business_process_explanation.pdf
+│   ├── design/
+│   │   ├── data_dictionary.md
+│   │   ├── erd.png
+│   │   └── normalization.md
 │   ├── presentation/
-│   │   └── RainWatch Rwanda – Phase 0 Presentation.pptx
+│   │   ├── RainWatch Rwanda – Phase 0 Presentation.pptx
 │   │   └── RubavuResultFetch.py
 │   ├── proposal/
 │   │   └── RainWatch_Proposal.docx
 │   └── research/
 │       └── research_log.md
-├── data/
 ├── innovation/        (added in later phases)
 └── sql/               (added in later phases)
 ```

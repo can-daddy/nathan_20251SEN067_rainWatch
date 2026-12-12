@@ -58,7 +58,7 @@ In the raw Open-Meteo JSON file, each district is stored as a single nested obje
 | 2 | Nyabihu | Western | -1.6520143 | 29.500000 | 2368.0 |
 
 ### Table 4B: `RAIN_READING` *(plus temporary `STG_RAIN` landing buffer)*
-| reading_id *(PK)* | district_id *(FK, UQ)* | reading_date *(UQ)* | precipitation_mm | rain_mm | precipitation_hours | data_source |
+| reading_id *(PK)* | district_id *(FK, UQ2)* | reading_date *(UQ2)* | precipitation_mm | rain_mm | precipitation_hours | data_source |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | 3044 | 1 | 2023-05-02 | 23.3 | 23.3 | 19.0 | OPEN_METEO_ERA5 |
 | 3045 | 1 | 2023-05-03 | 26.0 | 26.0 | 21.0 | OPEN_METEO_ERA5 |
@@ -71,7 +71,9 @@ In the raw Open-Meteo JSON file, each district is stored as a single nested obje
 
 ## 5. Third Normal Form (`3NF`)
 
-* **Dependency Removed:** Removed **transitive dependencies** by separating risk tier definitions (`RISK_LEVEL`), editable district rainfall thresholds (`THRESHOLD_RULE`), system users (`OFFICER`), generated alerts (`ALERT`), field response records (`ALERT_ACTION`), and compliance logs (`AUDIT_LOG`) into independent tables so no non-key attribute depends on another non-key attribute.
+* **Dependencies Removed & Entity Separation:**
+  * **Transitive Dependencies Removed:** Eliminated `district_id` from `ALERT` (because `alert_id → reading_id → district_id` already resolves the district through `RAIN_READING`), separated `RISK_LEVEL` so `severity_rank` and `description` depend solely on `risk_level_id` rather than `rule_id` or `alert_id`, and separated `OFFICER` so `full_name`, `email`, and `role_name` depend solely on `officer_id`.
+  * **Operational Entities Separated:** Modeled district-specific rainfall limits (`THRESHOLD_RULE`), triggered warnings (`ALERT`), multi-step field responses (`ALERT_ACTION`), and immutable system history (`AUDIT_LOG`) as distinct tables matching their real-world cardinalities.
 
 ### Complete 9-Table `3NF` Schema (with Sample Traced Rows)
 
@@ -81,13 +83,13 @@ In the raw Open-Meteo JSON file, each district is stored as a single nested obje
 | 1 | Rubavu | Western | -1.7223198 | 29.285715 | 1766.0 |
 | 2 | Nyabihu | Western | -1.6520143 | 29.500000 | 2368.0 |
 
-#### 2. `STG_RAIN` *(Temporary Raw Staging Buffer)*
+#### 2. `STG_RAIN` *(Temporary Raw Staging Buffer — Unlinked)*
 | stg_id *(PK)* | raw_district_name | raw_reading_date | raw_precipitation_mm | raw_rain_mm | raw_precip_hours | loaded_at |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | 101 | Rubavu | 2023-05-03 | 26.0 | 26.0 | 21.0 | 2026-11-29 19:51:07 |
 
 #### 3. `RAIN_READING`
-| reading_id *(PK)* | district_id *(FK)* | reading_date | precipitation_mm | rain_mm | precipitation_hours | data_source |
+| reading_id *(PK)* | district_id *(FK, UQ2)* | reading_date *(UQ2)* | precipitation_mm | rain_mm | precipitation_hours | data_source |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | 3044 | 1 | 2023-05-02 | 23.3 | 23.3 | 19.0 | OPEN_METEO_ERA5 |
 | 3045 | 1 | 2023-05-03 | 26.0 | 26.0 | 21.0 | OPEN_METEO_ERA5 |
@@ -95,29 +97,29 @@ In the raw Open-Meteo JSON file, each district is stored as a single nested obje
 | 6698 | 2 | 2023-05-03 | 24.5 | 24.5 | 20.0 | OPEN_METEO_ERA5 |
 
 #### 4. `RISK_LEVEL`
-| risk_level_id *(PK)* | risk_code *(UQ)* | severity_rank | description |
+| risk_level_id *(PK)* | risk_code *(UQ)* | severity_rank *(UQ)* | description |
 | :--- | :--- | :--- | :--- |
 | 1 | LOW | 1 | Normal daily and 3-day rainfall below district P95 limit |
 | 2 | MEDIUM | 2 | Elevated rainfall between district P95 and P99 limits |
 | 3 | HIGH | 3 | Extreme rainfall exceeding district P99 limit |
 
-#### 5. `THRESHOLD_RULE` *(Eliminates transitive dependency of limits on risk tier/district)*
-| rule_id *(PK)* | district_id *(FK)* | risk_level_id *(FK)* | min_1d_rain_mm | min_3d_rain_mm | updated_by *(FK)* | updated_at |
+#### 5. `THRESHOLD_RULE`
+| rule_id *(PK)* | district_id *(FK, UQ1)* | risk_level_id *(FK, UQ1)* | min_1d_rain_mm | min_3d_rain_mm | updated_by *(FK, optional)* | updated_at |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| 1 | 1 | 2 | 25.5 | 45.0 | 3 | 2026-11-29 20:00:00 |
-| 2 | 1 | 3 | 38.1 | 68.0 | 3 | 2026-11-29 20:00:00 |
+| 1 | 1 | 2 | 25.5 | 45.0 | NULL | 2026-11-29 20:00:00 |
+| 2 | 1 | 3 | 38.1 | 68.0 | NULL | 2026-11-29 20:00:00 |
 
-#### 6. `OFFICER`
-| officer_id *(PK)* | full_name | email *(UQ)* | role_name | district_id *(FK)* |
+#### 6. `OFFICER` *(Demonstration role accounts; `district_id` is `NULL` for national/multi-district auditors)*
+| officer_id *(PK)* | full_name | email *(UQ)* | role_name | district_id *(FK, optional)* |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | Jean Bosco Uwimana | j.uwimana@rubavu.gov.rw | District Disaster Officer | 1 |
-| 2 | Claire Mukamana | c.mukamana@gisenyi.gov.rw | Sector Officer | 1 |
-| 3 | Nathan Shema | n.shema@rainwatch.rw | System Manager / Auditor | 1 |
+| 1 | Rubavu District Officer (Demo) | district.rubavu@rainwatch.rw | District Disaster Officer | 1 |
+| 2 | Rubavu Sector Officer (Demo) | sector.rubavu@rainwatch.rw | Sector Officer | 1 |
+| 3 | System Manager / Auditor (Demo) | auditor@rainwatch.rw | System Manager / Auditor | NULL |
 
-#### 7. `ALERT` *(Triggered when Rubavu `2023-05-03` hits `26.0 mm >= 25.5 mm`)*
-| alert_id *(PK)* | reading_id *(FK)* | district_id *(FK)* | risk_level_id *(FK)* | rolling_3d_mm | status | acknowledged_by *(FK)* | created_at | closed_at |
+#### 7. `ALERT` *(Triggered when Rubavu `2023-05-03` hits `26.0 mm >= 25.5 mm`; district resolved via `reading_id`)*
+| alert_id *(PK)* | reading_id *(FK, UQ)* | risk_level_id *(FK)* | rolling_3d_mm | status | acknowledged_by *(FK)* | acknowledged_at | created_at | closed_at |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| 501 | 3045 | 1 | 2 | 49.3 | CLOSED | 1 | 2023-05-04 00:15:00 | 2023-05-04 09:30:00 |
+| 501 | 3045 | 2 | 49.3 | CLOSED | 1 | 2023-05-04 07:10:00 | 2023-05-04 00:15:00 | 2023-05-04 09:30:00 |
 
 #### 8. `ALERT_ACTION` *(Resolves 1-to-many field actions per alert)*
 | action_id *(PK)* | alert_id *(FK)* | recorded_by *(FK)* | action_taken | action_time |
