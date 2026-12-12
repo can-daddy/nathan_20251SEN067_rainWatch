@@ -143,6 +143,26 @@ Forecasting and early-warning projects already exist. But the public sources I f
 * **Logical ERD (3NF Crow's-Foot):** [`docs/design/erd.png`](docs/design/erd.png)
 * **Logical Data Dictionary:** [`docs/design/data_dictionary.md`](docs/design/data_dictionary.md)
 
+### Phase III – Database Creation
+
+* **Pluggable Database (PDB):** `b_20251sen067_nathan_rw_db` (created from `PDBSEED`, opened `READ WRITE`, state saved).
+* **Tablespaces:** `RAINWATCH_DATA` (100 MB, autoextend), `RAINWATCH_IDX` (50 MB, autoextend), `RAINWATCH_TEMP` (50 MB, temporary).
+* **Admin User:** `nathan_admin` (`DEFAULT TABLESPACE rainwatch_data`, `TEMPORARY TABLESPACE rainwatch_temp`, granted `CONNECT`, `RESOURCE`, `DBA`).
+* **Archive Mode:** `ARCHIVELOG` verified enabled at `CDB$ROOT` and inherited by the PDB.
+* **Setup Scripts:** [`database/setup/`](database/setup/) (`01_create_pdb.sql` to `05_verify.sql`).
+
+### Phase IV – Tables, Data Loading and Validation
+
+* **Physical DDL Script:** [`database/ddl/01_create_tables.sql`](database/ddl/01_create_tables.sql) (9 tables in `RAINWATCH_DATA`, primary/foreign/unique/check constraints, indexes in `RAINWATCH_IDX`, and 3 reporting views: `vw_alert_details`, `vw_district_rain_summary`, `vw_officer_workload`).
+* **Data Load & Validation Script:** [`database/dml/02_load_and_validate.sql`](database/dml/02_load_and_validate.sql) (generated from raw API archive via `build_phase4_dml.py`).
+* **Loaded Row Counts:** `DISTRICT` (12), `RISK_LEVEL` (3), `OFFICER` (7), `THRESHOLD_RULE` (24), `STG_RAIN` (43,836), `RAIN_READING` (43,836).
+
+
+### Phase V – PL/SQL Development & Analytical Queries
+
+* **PL/SQL Package:** [`plsql/01_rainwatch_pkg_spec.sql`](plsql/01_rainwatch_pkg_spec.sql) and [`plsql/02_rainwatch_pkg_body.sql`](plsql/02_rainwatch_pkg_body.sql) (`pkg_rainwatch`) implementing 4 functions, 5 procedures (`IN`, `OUT`, `IN OUT`), private audit logging, and explicit-cursor `BULK COLLECT` / `FORALL` staging validation.
+* **Window & Ranking Analytics:** [`queries/01_analytics_window_queries.sql`](queries/01_analytics_window_queries.sql) (`LAG`, `LEAD`, `ROW_NUMBER`, `RANK`, `DENSE_RANK`, and `SUM() OVER` 3-day rolling windows) plus the May 2–3, 2023 flood back-test.
+
 ## 12. Project phases
 
 | Phase | Focus | Status |
@@ -150,8 +170,8 @@ Forecasting and early-warning projects already exist. But the public sources I f
 | 0 | Research, data source, proposal | Completed |
 | I | Business process modeling (BPMN/UML) | Completed |
 | II | Data sourcing and normalization (3NF, ERD, dictionary) | Completed |
-| III | Pluggable database (PDB) creation | Planned |
-| IV | Tables and data loading | Planned |
+| III | Pluggable database (PDB) creation | Completed |
+| IV | Tables and data loading | Completed |
 | V | PL/SQL development | Planned |
 | VI | Triggers, restriction rule, audit | Planned |
 | VII | Documentation, innovation demo, final presentation | Planned |
