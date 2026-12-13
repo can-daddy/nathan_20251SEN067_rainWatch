@@ -203,7 +203,7 @@ nathan_20251SEN067_rainWatch/
 │   │   ├── erd.png
 │   │   └── normalization.md
 │   ├── pipeline/
-│   │   ├── data_pipeline.jpg
+│   │   ├── data_pipeline.png
 │   │   └── data_pipeline_spec.md
 │   ├── Presentation/
 │   │   ├── GrpName_20251SEN067_Nathan_RainWatch_presentation.pptx
