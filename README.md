@@ -5,7 +5,7 @@
 |---|---|
 | **Student** | Shema Can Daddy Nathan |
 | **Student ID** | 20251SEN067 |
-| **Group** | *[Insert Your Group, e.g., Group B]* |
+| **Group** | *B* |
 | **Course** | INSY 8311 – Database Development with PL/SQL (Final Exam, Capstone Project) |
 | **Instructor** | Eric Maniraguha |
 | **University** | Adventist University of Central Africa (AUCA) |
